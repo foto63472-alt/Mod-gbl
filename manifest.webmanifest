@@ -1,0 +1,59 @@
+{
+ "id": "./",
+ "name": "Da mod a GLB",
+ "short_name": "Mod a GLB",
+ "description": "Converte mod di auto in GLB per giochi Android, senza internet.",
+ "lang": "it",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#c4121a",
+ "theme_color": "#c4121a",
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-maskable.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "share_target": {
+  "action": "./condividi",
+  "method": "POST",
+  "enctype": "multipart/form-data",
+  "params": {
+   "files": [
+    {
+     "name": "file",
+     "accept": [
+      "application/zip",
+      "application/x-zip-compressed",
+      "application/x-7z-compressed",
+      "application/vnd.rar",
+      "application/x-rar-compressed",
+      "application/x-rar",
+      "application/octet-stream",
+      "model/gltf-binary",
+      ".zip",
+      ".7z",
+      ".rar",
+      ".kn5",
+      ".glb",
+      ".yft",
+      ".rpf"
+     ]
+    }
+   ]
+  }
+ }
+}
