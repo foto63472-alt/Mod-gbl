@@ -16,6 +16,13 @@ Web app che converte mod di auto in un file GLB per giochi Android. Si installa 
 1. Apri il link qui sopra con Chrome.
 2. Tocca **Installa l'app**, oppure menu ⋮ e **Aggiungi a schermata Home**.
 
+## Cosa c'è nel GLB
+
+- `INTERNI` e `*_INTERNI`: l'abitacolo, con la geometria originale. Si possono nascondere quando l'auto è lontana.
+- `VISTA_GUIDA`: punto di vista del guidatore, con l'asse -Z verso il muso. È la posizione per la telecamera interna.
+- Ruote, volante e porte restano nodi separati, se lo erano nella mod.
+- Il resto è l'esterno, alleggerito entro la tolleranza indicata a fine conversione.
+
 ## Aggiornare l'app
 
 Se cambi i file, aumenta il numero in `CACHE` dentro `sw.js`.

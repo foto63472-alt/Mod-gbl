@@ -54,8 +54,9 @@ select{width:100%;background:var(--bg);border:1.5px solid var(--line);border-rad
 <main class="in" id="setup" hidden>
 <fieldset><legend>Modelli da convertire</legend><div id="models"></div></fieldset>
 <div id="skinbox"><label class="lab" for="skin">Livrea</label><select id="skin"></select></div>
-<label class="lab" for="tris">Dettaglio del modello</label>
-<select id="tris"><option value="250000" selected>Alto, circa 250.000 triangoli (auto principale)</option><option value="120000">Medio, circa 120.000 triangoli</option><option value="40000">Leggero, circa 40.000 triangoli (auto lontane)</option><option value="0">Originale, nessuna riduzione</option></select>
+<label class="row" style="margin-bottom:16px"><input type="checkbox" id="inside" checked><span>Interni identici all’originale<small>Per guidare in visuale interna. Disattivali solo per le auto del traffico</small></span></label>
+<label class="lab" for="tris">Dettaglio dell’esterno</label>
+<select id="tris"><option value="150000" selected>Alto, fino a 150.000 triangoli</option><option value="80000">Medio, circa 80.000 triangoli</option><option value="30000">Leggero, circa 30.000 triangoli (auto lontane)</option><option value="0">Originale, nessuna riduzione</option></select>
 <div id="colorbox"><label class="lab" for="color">Colore della carrozzeria<small>Nelle mod di GTA V il colore non è nel modello</small></label><input type="color" id="color" value="#c00e1a"></div>
 <label class="lab" for="limit">Dimensione massima delle texture</label>
 <select id="limit"><option value="512">512 px (minimo)</option><option value="1024">1024 px (leggero, per giochi su telefono)</option><option value="2048">2048 px</option><option value="4096">4096 px</option><option value="0" selected>Originale</option></select>
@@ -85,6 +86,7 @@ details{margin-top:16px}summary{min-height:44px;cursor:pointer;font-weight:700}l
 <p id="note" role="status"></p>
 <button class="alt" id="show">Mostra anteprima 3D</button>
 <div id="view" hidden></div>
+<button class="alt" id="seat" hidden>Siediti al posto di guida</button>
 <details id="warnbox"><summary id="wsum"></summary><ul id="warns"></ul></details>
 </div></section>
 <footer class="in"><small>Gli archivi si aprono con <a href="https://www.7-zip.org">7-Zip</a> (GNU LGPL con restrizione unRAR), tramite <a href="https://github.com/use-strict/7z-wasm">7z-wasm</a>. Riduzione con meshoptimizer e anteprima con three.js (MIT).</small></footer>
@@ -833,11 +835,11 @@ function kn5Core(io) {
   }
 
   // P,N,U,I -> una lista di indici (con le normali originali) per ogni livello di riduzione
-  function reduce(P, N, U, I, plain, paint, keep, errs) {
+  function reduce(P, N, U, I, plain, paint, keep, errs, exact, near) {
     const nv = P.length / 3, S = MeshoptSimplifier, Kp = new Int32Array(nv * 3);
-    for (let i = 0; i < nv * 3; i++) Kp[i] = Math.round(P[i] * 1e4);
+    for (let i = 0; i < nv * 3; i++) Kp[i] = Math.round(P[i] * (exact ? 1e5 : 1e4));
     const pid = same(Kp, 3, nv), k = plain ? 6 : 8, K = new Int32Array(nv * k);
-    for (let i = 0; i < nv; i++) { for (let d = 0; d < 3; d++) { K[i * k + d] = pid[i] * (d === 0); K[i * k + 3 + d] = Math.round(N[i * 3 + d] * 40); } if (!plain) { K[i * k + 6] = Math.round(U[i * 2] * 8192); K[i * k + 7] = Math.round(U[i * 2 + 1] * 8192); } }
+    for (let i = 0; i < nv; i++) { for (let d = 0; d < 3; d++) { K[i * k + d] = pid[i] * (d === 0); K[i * k + 3 + d] = Math.round(N[i * 3 + d] * (exact ? 500 : 40)); } if (!plain) { K[i * k + 6] = Math.round(U[i * 2] * (exact ? 65536 : 8192)); K[i * k + 7] = Math.round(U[i * 2 + 1] * (exact ? 65536 : 8192)); } }
     const rm = same(K, k, nv);
     // toglie i triangoli nulli e quelli ripetuti
     const nt = I.length / 3, T = new Int32Array(nt * 3); let w = 0, J = new Uint32Array(I.length);
@@ -846,9 +848,11 @@ function kn5Core(io) {
     for (let t = 0; t < w / 3; t++) if (du[t] === t) { J[z] = J[t * 3]; J[z + 1] = J[t * 3 + 1]; J[z + 2] = J[t * 3 + 2]; z += 3; }
     J = J.slice(0, z); w = z;
     if (keep || w < 60) return errs.map(() => J);
+    let fixed = null; if (near) { fixed = new Uint8Array(nv); for (const v of near) fixed[pid[v]] = 1; }
     if (!plain) {
       const A = new Float32Array(nv * 5); for (let i = 0; i < nv; i++) { A[i * 5] = N[i * 3]; A[i * 5 + 1] = N[i * 3 + 1]; A[i * 5 + 2] = N[i * 3 + 2]; A[i * 5 + 3] = U[i * 2]; A[i * 5 + 4] = U[i * 2 + 1]; }
-      return errs.map(e => e ? S.simplifyWithAttributes(J, P, 3, A, 5, [.004, .004, .004, .02, .02], null, 0, e * (paint ? .5 : 1), ['ErrorAbsolute'])[0] : J);
+      let lock = null; if (fixed) { lock = new Uint8Array(nv); for (let i = 0; i < nv; i++) lock[i] = fixed[pid[i]]; }
+      return errs.map(e => e ? S.simplifyWithAttributes(J, P, 3, A, 5, [.004, .004, .004, .02, .02], lock, 0, e * (paint ? .5 : 1), ['ErrorAbsolute'])[0] : J);
     }
     // strati sovrapposti: ogni lembo di superficie continuo ha i suoi vertici, altrimenti la riduzione si blocca
     const nx = c => c - c % 3 + (c + 1) % 3, E = new Int32Array(w * 2), Er = new Int32Array(w * 2);
@@ -866,10 +870,10 @@ function kn5Core(io) {
       const pr = []; for (let f = c; f >= 0; f = nxt[f]) for (let q = o; q >= 0; q = nxt[q]) { const a = f - f % 3, b = q - q % 3; pr.push([FN[a] * FN[b] + FN[a + 1] * FN[b + 1] + FN[a + 2] * FN[b + 2], f, q]); if (pr.length > 400) break; }
       pr.sort((x, y) => y[0] - x[0]); const us = new Set(); for (const [s, f, q] of pr) { if (us.has(f) || us.has(q) || s < -.95) continue; us.add(f); us.add(q); un(f, nx(q)); un(nx(f), q); }
     }
-    const id = new Int32Array(w).fill(-1), X = new Uint32Array(w), cnt = new Uint16Array(nv), PX = new Float32Array(w * 3), NX = new Float32Array(w * 3), hw = new Int32Array(w).fill(-1), nw_ = new Int32Array(w); let n = 0;
+    const id = new Int32Array(w).fill(-1), X = new Uint32Array(w), cnt = new Uint16Array(nv), PX = new Float32Array(w * 3), NX = new Float32Array(w * 3), hw = new Int32Array(w).fill(-1), nw_ = new Int32Array(w), LX = fixed && new Uint8Array(w); let n = 0;
     for (let c = 0; c < w; c++) {
       const r = find(c), v = J[c], q = pid[v]; let i = id[r];
-      if (i < 0) { i = id[r] = n++; const m = cnt[q]++; for (let d = 0; d < 3; d++) PX[i * 3 + d] = P[q * 3 + d] + m * 8e-6 * (d === m % 3 ? 1 : .3); }
+      if (i < 0) { i = id[r] = n++; if (fixed) LX[i] = fixed[q]; const m = cnt[q]++; for (let d = 0; d < 3; d++) PX[i * 3 + d] = P[q * 3 + d] + m * 8e-6 * (d === m % 3 ? 1 : .3); }
       X[c] = i; let f = hw[i]; while (f >= 0 && J[f] !== v) f = nw_[f];
       if (f < 0) { nw_[c] = hw[i]; hw[i] = c; for (let d = 0; d < 3; d++) NX[i * 3 + d] += N[v * 3 + d]; }
     }
@@ -877,13 +881,113 @@ function kn5Core(io) {
     const PF = PX.subarray(0, n * 3), NF = NX.subarray(0, n * 3), nw = .02;
     return errs.map(e => {
       if (!e) return J;
-      const Q = S.simplifyWithAttributes(X, PF, 3, NF, 3, [nw, nw, nw], null, 0, e * (paint ? .22 : 1), ['ErrorAbsolute'])[0], R = new Uint32Array(Q.length);
+      const Q = S.simplifyWithAttributes(X, PF, 3, NF, 3, [nw, nw, nw], LX && LX.subarray(0, n), 0, e * (paint ? .22 : 1), ['ErrorAbsolute'])[0], R = new Uint32Array(Q.length);
       for (let t = 0; t < Q.length; t += 3) { // ogni angolo riprende la normale originale più vicina al verso della faccia
         const a = Q[t] * 3, b = Q[t + 1] * 3, c = Q[t + 2] * 3, ux = PF[b] - PF[a], uy = PF[b + 1] - PF[a + 1], uz = PF[b + 2] - PF[a + 2], vx = PF[c] - PF[a], vy = PF[c + 1] - PF[a + 1], vz = PF[c + 2] - PF[a + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
         for (let q = 0; q < 3; q++) { let best = -1 / 0, bi = 0; for (let f = hw[Q[t + q]]; f >= 0; f = nw_[f]) { const v = J[f], s = x * N[v * 3] + y * N[v * 3 + 1] + z * N[v * 3 + 2]; if (s > best) { best = s; bi = v; } } R[t + q] = bi; }
       }
       return R;
     });
+  }
+
+  // ===== Riconoscimento dell'abitacolo =====
+  // Guarda la scena dal posto di guida e da fuori: ogni triangolo diventa 1 = interno, 3 = si vede sia da dentro sia da fuori, 2 = mai visibile, 0 = esterno
+  async function cabin(items, axles, box) {
+    const nt = items.reduce((a, q) => a + q.I.length / 3, 0), nv = items.reduce((a, q) => a + q.P.length / 3, 0);
+    const P = new Float32Array(nv * 3), I = new Uint32Array(nt * 3), soft = new Uint8Array(nt), hitIn = new Uint8Array(nt), hitOut = new Uint8Array(nt), direct = new Uint8Array(nt); let a = 0, b = 0;
+    for (const q of items) { P.set(q.P, a * 3); q.at = b / 3; for (let i = 0; i < q.I.length; i++) I[b + i] = q.I[i] + a; if (q.soft) soft.fill(1, b / 3, (b + q.I.length) / 3); a += q.P.length / 3; b += q.I.length; }
+    const size = [0, 1, 2].map(k => box[1][k] - box[0][k]), mid = [0, 1, 2].map(k => (box[0][k] + box[1][k]) / 2), long = size[2] >= size[0] ? 2 : 0, side = 2 - long, u = size[long] / 4.3;
+    // volante: dà il lato e la posizione di chi guida
+    let wheel = null;
+    for (const lv of [3, 2, 1]) {
+      const l = [1 / 0, 1 / 0, 1 / 0], h = [-1 / 0, -1 / 0, -1 / 0];
+      for (const q of items) if (q.steer === lv) for (let i = 0; i < q.P.length; i++) { const v = q.P[i], k = i % 3; if (v < l[k]) l[k] = v; if (v > h[k]) h[k] = v; }
+      if (h[0] >= l[0] && Math.max(h[0] - l[0], h[1] - l[1], h[2] - l[2]) < 1.1 * u) { wheel = l.map((v, k) => (v + h[k]) / 2); break; }
+    }
+    const f = axles ? Math.sign(axles) : wheel ? Math.sign(wheel[long] - mid[long]) || 1 : 1;
+    const at = (o, fw, up, sd) => { const r = [...o]; r[long] += f * fw * u; r[1] += up * u; r[side] += sd * u; return r; };
+    const w0 = wheel || at([mid[0], box[0][1] + size[1] * .62, mid[2]], .35, 0, 0), eye = at(w0, -.42, .27, 0), mir = p => { const r = [...p]; r[side] = 2 * mid[side] - r[side]; return r; };
+
+    // --- disegno software: due strati, opaco e trasparente ---
+    const n = 640, D = [new Float32Array(n * n), new Float32Array(n * n)], T = [new Int32Array(n * n), new Int32Array(n * n)], V = new Float32Array(nv * 3);
+    const tri = (L, id, x0, y0, z0, x1, y1, z1, x2, y2, z2) => { // z: più grande = più vicino
+      const ar = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0); if (!(Math.abs(ar) > 1e-9)) return;
+      const X0 = Math.max(0, Math.ceil(Math.min(x0, x1, x2) - .5)), X1 = Math.min(n - 1, Math.floor(Math.max(x0, x1, x2) - .5)), Y0 = Math.max(0, Math.ceil(Math.min(y0, y1, y2) - .5)), Y1 = Math.min(n - 1, Math.floor(Math.max(y0, y1, y2) - .5));
+      const d = D[L], t = T[L], ia = 1 / ar, ax = (y1 - y2) * ia, ay = (x2 - x1) * ia, bx = (y2 - y0) * ia, by = (x0 - x2) * ia;
+      for (let y = Y0; y <= Y1; y++) { let A = (X0 + .5 - x2) * ax + (y + .5 - y2) * ay, B = (X0 + .5 - x2) * bx + (y + .5 - y2) * by; for (let x = X0, q = y * n + X0; x <= X1; x++, q++, A += ax, B += bx) { if (A < -1e-6 || B < -1e-6 || A + B > 1 + 1e-6) continue; const z = A * z0 + B * z1 + (1 - A - B) * z2; if (z > d[q]) { d[q] = z; t[q] = id; } } }
+    };
+    const FACES = [[0, 1, 2, 1], [0, 1, 2, -1], [2, 1, 0, 1], [2, 1, 0, -1], [0, 2, 1, 1], [0, 2, 1, -1]], near = .03 * u, h = n / 2;
+    const persp = (o, [ax, ay, az, s]) => {
+      for (let L = 0; L < 2; L++) { D[L].fill(0); T[L].fill(-1); }
+      for (let i = 0; i < nv * 3; i += 3) { V[i] = P[i + ax] - o[ax]; V[i + 1] = P[i + ay] - o[ay]; V[i + 2] = (P[i + az] - o[az]) * s; }
+      const c = new Float64Array(12);
+      for (let t = 0; t < nt; t++) {
+        const i = I[t * 3] * 3, j = I[t * 3 + 1] * 3, k = I[t * 3 + 2] * 3, zi = V[i + 2], zj = V[j + 2], zk = V[k + 2];
+        if (zi < near && zj < near && zk < near) continue;
+        const xi = V[i], xj = V[j], xk = V[k], yi = V[i + 1], yj = V[j + 1], yk = V[k + 1];
+        if ((xi > zi && xj > zj && xk > zk) || (-xi > zi && -xj > zj && -xk > zk) || (yi > zi && yj > zj && yk > zk) || (-yi > zi && -yj > zj && -yk > zk)) continue;
+        let m = 0; const put = (x, y, z) => { c[m++] = h + h * x / z; c[m++] = h + h * y / z; c[m++] = 1 / z; };
+        const edge = (x0, y0, z0, x1, y1, z1) => { if (z0 >= near) put(x0, y0, z0); if ((z0 >= near) !== (z1 >= near)) { const q = (near - z0) / (z1 - z0); put(x0 + (x1 - x0) * q, y0 + (y1 - y0) * q, near); } };
+        edge(xi, yi, zi, xj, yj, zj); edge(xj, yj, zj, xk, yk, zk); edge(xk, yk, zk, xi, yi, zi);
+        for (let q = 6; q < m; q += 3) tri(soft[t], t, c[0], c[1], c[2], c[q - 3], c[q - 2], c[q - 1], c[q], c[q + 1], c[q + 2]);
+      }
+    };
+    const gap = .12 * u; let glassy = 0, pix = 0;
+    const look = async (o, checks) => {
+      const free = checks.map(() => false);
+      for (const F of FACES) {
+        persp(o, F);
+        for (let q = 0; q < n * n; q++) {
+          const s = D[0][q], g = D[1][q], zs = s ? 1 / s : 1 / 0, zg = g ? 1 / g : 1 / 0; pix++;
+          if (zg < zs) { if (zs - zg < gap) { hitIn[T[1][q]] = hitIn[T[0][q]] = 1; } else glassy++; } // vetro dei finestrini: quello che c'è dietro è fuori
+          else if (s) hitIn[T[0][q]] = 1;
+        }
+        checks.forEach((p, i) => { // si vede il punto p da qui? allora è nello stesso ambiente
+          const x = p[F[0]] - o[F[0]], y = p[F[1]] - o[F[1]], z = (p[F[2]] - o[F[2]]) * F[3]; if (z <= 0 || Math.abs(x) > z || Math.abs(y) > z) return;
+          const q = Math.min(n - 1, h + h * y / z | 0) * n + Math.min(n - 1, h + h * x / z | 0), d = Math.max(D[0][q], D[1][q]); free[i] = !d || 1 / d > z + .02 * u;
+        });
+        await pause();
+      }
+      return free;
+    };
+    say('Cerco gli interni', .72);
+    const more = [at(eye, .12, -.02, 0), at(eye, -.02, .05, .08), at(eye, -.02, .05, -.08), at(w0, -.3, -.16, 0), mir(eye), at(mir(eye), .15, -.2, 0), at([eye[0], eye[1], eye[2]].map((v, k) => k === side ? mid[side] : v), 0, .03, 0), at([eye[0], eye[1], eye[2]].map((v, k) => k === side ? mid[side] : v), -.45, .03, 0), at(eye, -.85, 0, 0), at(mir(eye), -.85, 0, 0)];
+    const ok = await look(eye, more);
+    for (let i = 0; i < more.length; i++) if (ok[i]) await look(more[i], []);
+    // vista da fuori: i trasparenti non coprono
+    say('Cerco i pezzi mai visibili', .73);
+    const R = Math.hypot(...size) / 2 || 1, dirs = []; for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) dirs.push([x, y, z]);
+    for (const d of dirs) {
+      const l = Math.hypot(...d), z = d.map(v => v / l), r = Math.abs(z[1]) > .9 ? [1, 0, 0] : [z[2], 0, -z[0]], rl = Math.hypot(...r), X = r.map(v => v / rl), Y = [z[1] * X[2] - z[2] * X[1], z[2] * X[0] - z[0] * X[2], z[0] * X[1] - z[1] * X[0]];
+      for (let L = 0; L < 2; L++) { D[L].fill(0); T[L].fill(-1); } const k = h / R;
+      for (let i = 0; i < nv * 3; i += 3) { const p = P[i] - mid[0], q = P[i + 1] - mid[1], s = P[i + 2] - mid[2]; V[i] = h + k * (p * X[0] + q * X[1] + s * X[2]); V[i + 1] = h + k * (p * Y[0] + q * Y[1] + s * Y[2]); V[i + 2] = 2 * R + p * z[0] + q * z[1] + s * z[2]; }
+      for (let t = 0; t < nt; t++) { if (soft[t]) hitOut[t] = 1; const i = I[t * 3] * 3, j = I[t * 3 + 1] * 3, q = I[t * 3 + 2] * 3; tri(soft[t], t, V[i], V[i + 1], V[i + 2], V[j], V[j + 1], V[j + 2], V[q], V[q + 1], V[q + 2]); }
+      for (let q = 0; q < n * n; q++) { if (T[1][q] >= 0 && D[1][q] >= D[0][q]) direct[T[1][q]] = 1; if (T[0][q] < 0) continue; hitOut[T[0][q]] = 1; if (D[0][q] > D[1][q]) direct[T[0][q]] = 1; } // direct: senza vetri davanti
+      await pause();
+    }
+
+    const open = glassy < pix * .02; // senza vetri si vede il cofano: la vernice allora resta esterna
+    let inside = 0;
+    for (const q of items) {
+      const m = q.I.length / 3, F = q.flag = new Uint8Array(m), c = q.P.length / 3; if (!m) continue;
+      if (q.force) { F.fill(1); inside += m; continue; }
+      if (q.wheel || (open && q.paint)) continue;
+      const K = new Int32Array(c * 3); for (let i = 0; i < c * 3; i++) K[i] = Math.round(q.P[i] * 1e4);
+      const pid = same(K, 3, c), par = new Uint32Array(c); for (let i = 0; i < c; i++) par[i] = i;
+      const find = x => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+      for (let t = 0; t < m; t++) { const x = find(pid[q.I[t * 3]]); for (const k of [1, 2]) { const y = find(pid[q.I[t * 3 + k]]); if (x !== y) par[y] = find(x); } }
+      const all = new Uint32Array(c), sin = new Uint32Array(c), sou = new Uint32Array(c), root = new Uint32Array(m);
+      for (let t = 0; t < m; t++) { const r = root[t] = find(pid[q.I[t * 3]]); all[r]++; sin[r] += hitIn[q.at + t]; sou[r] += hitOut[q.at + t]; }
+      for (let t = 0; t < m; t++) { const r = root[t]; F[t] = hitIn[q.at + t] || (!q.paint && (sin[r] > all[r] * .3 || (sin[r] && all[r] < 300))) ? 1 : !sin[r] && !sou[r] ? 2 : 0; }
+      for (let k = q.paint ? 1 : 0; k < 2; k++) { const v = new Uint8Array(c); for (let t = 0; t < m * 3; t++) if (F[t / 3 | 0] === 1) v[pid[q.I[t]]] = 1; for (let t = 0; t < m; t++) if (F[t] !== 1 && (v[pid[q.I[t * 3]]] || v[pid[q.I[t * 3 + 1]]] || v[pid[q.I[t * 3 + 2]]])) F[t] = 1; }
+      for (let t = 0; t < m; t++) inside += F[t] === 1;
+      // il gruppo INTERNI si può nascondere da lontano: ciò che si vede da fuori senza passare dai vetri resta alla carrozzeria
+      if (q.paint) { for (let t = 0; t < m; t++) if (F[t] === 1) F[t] = 3; } else if (!open) {
+        const v = new Uint8Array(c); for (let t = 0; t < m; t++) if (direct[q.at + t]) for (let k = 0; k < 3; k++) v[pid[q.I[t * 3 + k]]] = 1;
+        for (let t = 0; t < m; t++) if (F[t] === 1 && (v[pid[q.I[t * 3]]] || v[pid[q.I[t * 3 + 1]]] || v[pid[q.I[t * 3 + 2]]])) F[t] = 3;
+      }
+    }
+    return { eye, long, f, sure: !!wheel, inside, views: 1 + ok.filter(Boolean).length };
   }
 
   async function optimize(blob, o, warn, stats) {
@@ -925,76 +1029,111 @@ function kn5Core(io) {
     }
     const sig = new Map(), alias = (j.materials || []).map((m, i) => { const { name, extras, ...r } = m, k = JSON.stringify(r); if (!sig.has(k)) sig.set(k, i); return sig.get(k); });
 
+    const W = new Map();
+    const place = async (p, M, skin) => {
+      const P = Float32Array.from(await get(p.attributes.POSITION)), c = P.length / 3, N = p.attributes.NORMAL === undefined ? new Float32Array(c * 3) : Float32Array.from(await get(p.attributes.NORMAL)), U = p.attributes.TEXCOORD_0 === undefined ? new Float32Array(c * 2) : await get(p.attributes.TEXCOORD_0);
+      let I = p.indices === undefined ? Uint32Array.from({ length: c }, (_, i) => i) : Uint32Array.from(await get(p.indices));
+      let mats = null, Jt, Wt;
+      if (skin !== undefined && p.attributes.JOINTS_0 !== undefined) { const s = j.skins[skin], b = await get(s.inverseBindMatrices); Jt = await get(p.attributes.JOINTS_0); Wt = await get(p.attributes.WEIGHTS_0); mats = s.joints.map((q, i) => mul(mul(M, W.get(q) || ID), b.subarray(i * 16, i * 16 + 16))); }
+      const mv = new Float64Array(16); let neg = false;
+      for (let i = 0; i < c; i++) {
+        let A = M; if (mats) { mv.fill(0); for (let k = 0; k < 4; k++) { const w = Wt[i * 4 + k]; if (w) { const q = mats[Jt[i * 4 + k]]; for (let e = 0; e < 16; e++) mv[e] += q[e] * w; } } A = mv; }
+        const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], a = N[i * 3], b = N[i * 3 + 1], d = N[i * 3 + 2];
+        for (let k = 0; k < 3; k++) P[i * 3 + k] = A[k] * x + A[4 + k] * y + A[8 + k] * z + A[12 + k];
+        const c0 = [A[5] * A[10] - A[6] * A[9], A[6] * A[8] - A[4] * A[10], A[4] * A[9] - A[5] * A[8]], c1 = [A[9] * A[2] - A[10] * A[1], A[10] * A[0] - A[8] * A[2], A[8] * A[1] - A[9] * A[0]], c2 = [A[1] * A[6] - A[2] * A[5], A[2] * A[4] - A[0] * A[6], A[0] * A[5] - A[1] * A[4]];
+        const det = A[0] * c0[0] + A[1] * c0[1] + A[2] * c0[2], sg = det < 0 ? -1 : 1; if (!i) neg = det < 0;
+        const X = (c0[0] * a + c1[0] * b + c2[0] * d) * sg, Y = (c0[1] * a + c1[1] * b + c2[1] * d) * sg, Z = (c0[2] * a + c1[2] * b + c2[2] * d) * sg, l = Math.hypot(X, Y, Z) || 1; N[i * 3] = X / l; N[i * 3 + 1] = Y / l; N[i * 3 + 2] = Z / l;
+      }
+      if (neg) for (let t = 0; t < I.length; t += 3) { const q = I[t]; I[t] = I[t + 1]; I[t + 1] = q; }
+      return { P, N, U, I };
+    };
+
     // pezzi mobili (perni) e tutto il resto unito
-    const W = new Map(), groups = new Map(), body = { name: 'carrozzeria_e_interni', world: ID, up: null, list: [] };
+    const groups = new Map(), body = { name: 'carrozzeria_e_interni', world: ID, up: null, list: [] };
     groups.set(-1, body);
-    const visit = (i, M, g) => {
+    const axle = {}, ISIN = /^(COCKPIT|STEER|ARROW_|INTERNI)|^steering_?wheel/i;
+    const visit = (i, M, g, inn) => {
       const n = j.nodes[i], w = mul(M, loc(n)); W.set(i, w);
       const kids = (n.children || []).length, piv = n.extras?.perno ?? (PERNI.test(n.name || '') && (kids > 0 || /^(door_[dp]side_[fr]|WHEEL_[LR][FR]|steeringwheel|bonnet|boot)$/i.test(n.name)));
       if (piv && inv(w)) { g = { name: n.name, world: w, up: g, list: [] }; groups.set(i, g); }
-      if (n.mesh !== undefined) g.list.push({ mesh: n.mesh, skin: n.skin, world: w });
-      for (const c of n.children || []) visit(c, w, g);
+      const nm = n.name || '', ax = /(?:wheel|tire|rim|susp|hub)[ _.-]?[lr]?([fr])(?:[ _.-]|\d|$)/i.exec(nm); if (ax && nm.length < 24) (axle[ax[1].toLowerCase()] ||= []).push([w[12], w[13], w[14]]);
+      inn = { force: inn.force || ISIN.test(nm), steer: Math.max(inn.steer, /^STEER_HR|^steering_?wheel/i.test(nm) ? 3 : /steer.*wheel|^STEER_|^volant/i.test(nm) ? 2 : 0), wheel: inn.wheel || /^(WHEEL|SUSP|TIRE|RIM|DISC|HUB)[ _]/i.test(nm) };
+      if (n.mesh !== undefined) g.list.push({ mesh: n.mesh, skin: n.skin, world: w, ...inn });
+      for (const c of n.children || []) visit(c, w, g, inn);
     };
-    for (const r of j.scenes[j.scene || 0].nodes) visit(r, ID, body);
+    for (const r of j.scenes[j.scene || 0].nodes) visit(r, ID, body, { force: false, steer: 0, wheel: false });
 
-    const target = o.tris || 0, errs = target ? [.0004, .0006, .0008, .0011, .0016, .0026, .0045, .008, .015, .03] : [0], done = new Map(), G = [...groups.values()];
+    const target = o.tris || 0, full = [.0004, .0006, .0008, .0011, .0016, .0026, .0045, .008, .015, .03], errs = target ? full.filter(e => e <= (o.maxErr || 1)) : [0], done = new Map(), G = [...groups.values()];
+    const PAINT = m => !!m.extensions?.KHR_materials_clearcoat || /paint|carrozz|car_?body|scocca/i.test(m.name || '');
+    let cab = null;
+    if (o.inside) {
+      say('Preparo la vista interna', .72);
+      const items = [], lo = [1 / 0, 1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0, -1 / 0]; let n = 0;
+      for (const x of G) for (const q of x.list) { q.flags = new Map(); for (const p of j.meshes[q.mesh].primitives) {
+        if ((p.mode ?? 4) !== 4 || p.attributes.POSITION === undefined) continue;
+        const { P, I } = await place(p, q.skin === undefined ? q.world : ID, q.skin), m = p.material === undefined ? {} : j.materials[p.material];
+        for (let i = 0; i < P.length; i++) { const k = i % 3, v = P[i]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+        items.push({ q, p, P, I, soft: m.alphaMode === 'BLEND' || /glass|vetr[oi]|window|windshield/i.test(m.name || ''), paint: PAINT(m), force: q.force, steer: q.steer, wheel: q.wheel }); if (++n % 20 === 0) await pause();
+      } }
+      const long = hi[2] - lo[2] >= hi[0] - lo[0] ? 2 : 0, av = l => l ? l.reduce((a, p) => a + p[long], 0) / l.length : NaN, d = av(axle.f) - av(axle.r);
+      if (items.length) { cab = await cabin(items, Math.abs(d) > .3 * (hi[long] - lo[long]) ? d : 0, [lo, hi]); for (const t of items) if (t.flag) t.q.flags.set(t.p, t.flag); }
+      if (cab && !cab.sure) warn.add('Volante non riconosciuto: il posto di guida è stimato. Controlla la vista interna nell’anteprima');
+      if (cab && cab.inside < 500) { warn.add('In questo modello non ho trovato interni dettagliati'); }
+      items.length = 0;
+    }
     const total = G.reduce((a, x) => a + x.list.length, 0) || 1; let seen = 0, before = 0;
     for (const x of G) {
       if (!x.list.length) continue;
       const iw = inv(x.world), rel = x.list.map(q => q.skin === undefined ? mul(iw, q.world) : iw), key = JSON.stringify(x.list.map((q, i) => [q.mesh, q.skin ?? -1, ...Array.from(rel[i], v => Math.round(v * 1e4))]));
-      x.out = done.get(key); if (x.out) { x.out.uses++; seen += x.list.length; before += x.out.before; continue; }
-      x.out = { uses: 1, prims: [], name: x.name, before: 0 }; done.set(key, x.out);
+      const split = x.list.some(q => q.flags && [...q.flags.values()].some(f => f.includes(1) || f.includes(3)));
+      x.out = split ? null : done.get(key); if (x.out) { x.out.uses++; seen += x.list.length; before += x.out.before; continue; }
+      x.out = { uses: 1, prims: [], name: x.name, before: 0 }; done.set(split ? key + x.name + G.indexOf(x) : key, x.out);
       const by = new Map();
-      x.list.forEach((q, i) => { for (const p of j.meshes[q.mesh].primitives) { if ((p.mode ?? 4) !== 4 || p.attributes.POSITION === undefined) continue; const m = p.material === undefined ? -1 : alias[p.material]; if (!by.has(m)) by.set(m, []); by.get(m).push({ p, M: rel[i], skin: q.skin }); } });
+      x.list.forEach((q, i) => { for (const p of j.meshes[q.mesh].primitives) { if ((p.mode ?? 4) !== 4 || p.attributes.POSITION === undefined) continue; const m = p.material === undefined ? -1 : alias[p.material]; if (!by.has(m)) by.set(m, []); by.get(m).push({ p, M: rel[i], skin: q.skin, flag: q.flags?.get(p) }); } });
       for (const [mi, L] of by) {
         const buf = []; let nv = 0, ni = 0;
-        for (const { p, M, skin } of L) {
-          const P = Float32Array.from(await get(p.attributes.POSITION)), c = P.length / 3, N = p.attributes.NORMAL === undefined ? new Float32Array(c * 3) : Float32Array.from(await get(p.attributes.NORMAL)), U = p.attributes.TEXCOORD_0 === undefined ? new Float32Array(c * 2) : await get(p.attributes.TEXCOORD_0);
-          let I = p.indices === undefined ? Uint32Array.from({ length: c }, (_, i) => i) : Uint32Array.from(await get(p.indices));
-          let mats = null, Jt, Wt;
-          if (skin !== undefined && p.attributes.JOINTS_0 !== undefined) { const s = j.skins[skin], b = await get(s.inverseBindMatrices); Jt = await get(p.attributes.JOINTS_0); Wt = await get(p.attributes.WEIGHTS_0); mats = s.joints.map((q, i) => mul(mul(M, W.get(q) || ID), b.subarray(i * 16, i * 16 + 16))); }
-          const mv = new Float64Array(16); let neg = false;
-          for (let i = 0; i < c; i++) {
-            let A = M; if (mats) { mv.fill(0); for (let k = 0; k < 4; k++) { const w = Wt[i * 4 + k]; if (w) { const q = mats[Jt[i * 4 + k]]; for (let e = 0; e < 16; e++) mv[e] += q[e] * w; } } A = mv; }
-            const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], a = N[i * 3], b = N[i * 3 + 1], d = N[i * 3 + 2];
-            for (let k = 0; k < 3; k++) P[i * 3 + k] = A[k] * x + A[4 + k] * y + A[8 + k] * z + A[12 + k];
-            const c0 = [A[5] * A[10] - A[6] * A[9], A[6] * A[8] - A[4] * A[10], A[4] * A[9] - A[5] * A[8]], c1 = [A[9] * A[2] - A[10] * A[1], A[10] * A[0] - A[8] * A[2], A[8] * A[1] - A[9] * A[0]], c2 = [A[1] * A[6] - A[2] * A[5], A[2] * A[4] - A[0] * A[6], A[0] * A[5] - A[1] * A[4]];
-            const det = A[0] * c0[0] + A[1] * c0[1] + A[2] * c0[2], sg = det < 0 ? -1 : 1; if (!i) neg = det < 0;
-            const X = (c0[0] * a + c1[0] * b + c2[0] * d) * sg, Y = (c0[1] * a + c1[1] * b + c2[1] * d) * sg, Z = (c0[2] * a + c1[2] * b + c2[2] * d) * sg, l = Math.hypot(X, Y, Z) || 1; N[i * 3] = X / l; N[i * 3 + 1] = Y / l; N[i * 3 + 2] = Z / l;
-          }
-          if (neg) for (let t = 0; t < I.length; t += 3) { const q = I[t]; I[t] = I[t + 1]; I[t + 1] = q; }
-          buf.push({ P, N, U, I }); nv += c; ni += I.length;
+        for (const { p, M, skin, flag } of L) {
+          const { P, N, U, I } = await place(p, M, skin), c = P.length / 3;
+          buf.push({ P, N, U, I, flag }); nv += c; ni += I.length;
         }
-        const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), I = new Uint32Array(ni); let a = 0, b = 0;
-        for (const q of buf) { P.set(q.P, a * 3); N.set(q.N, a * 3); U.set(q.U, a * 2); for (let i = 0; i < q.I.length; i++) I[b + i] = q.I[i] + a; a += q.P.length / 3; b += q.I.length; }
+        const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), U = new Float32Array(nv * 2), I = new Uint32Array(ni), FL = new Uint8Array(ni / 3); let a = 0, b = 0;
+        for (const q of buf) { P.set(q.P, a * 3); N.set(q.N, a * 3); U.set(q.U, a * 2); for (let i = 0; i < q.I.length; i++) I[b + i] = q.I[i] + a; if (q.flag) FL.set(q.flag, b / 3); a += q.P.length / 3; b += q.I.length; }
         buf.length = 0;
-        const m = mi < 0 ? {} : j.materials[mi], pb = m.pbrMetallicRoughness || {}, plain = !pb.baseColorTexture && !m.normalTexture && !pb.metallicRoughnessTexture && !m.emissiveTexture, paint = !!m.extensions?.KHR_materials_clearcoat || /paint|carrozz|car_?body|scocca/i.test(m.name || '');
+        const m = mi < 0 ? {} : j.materials[mi], pb = m.pbrMetallicRoughness || {}, plain = !pb.baseColorTexture && !m.normalTexture && !pb.metallicRoughnessTexture && !m.emissiveTexture, paint = PAINT(m);
         x.out.before += ni / 3;
-        // si tengono solo i vertici usati dal livello più ricco
-        const R = reduce(P, N, U, I, plain, paint, m.alphaMode === 'BLEND' && ni < 30000, errs), map = new Int32Array(nv).fill(-1), ids = [];
-        const lv = R.map(r => { const q = new Uint32Array(r.length); for (let i = 0; i < r.length; i++) { let v = map[r[i]]; if (v < 0) { v = map[r[i]] = ids.length; ids.push(r[i]); } q[i] = v; } return q; });
-        const pick = (A, k) => { const q = new Float32Array(ids.length * k); for (let i = 0; i < ids.length; i++) for (let d = 0; d < k; d++) q[i * k + d] = A[ids[i] * k + d]; return q; };
-        x.out.prims.push({ mi, plain, P: pick(P, 3), N: pick(N, 3), U: plain ? null : pick(U, 2), lv });
-        say('Alleggerisco la geometria: ' + (x.name || 'pezzo'), .72 + .24 * Math.min(1, (seen + x.list.length * x.out.prims.length / by.size) / total)); await pause();
+        // tre parti: esterno, mai visibile (più ridotto), interni (identici)
+        const cut = f => { let c = 0; for (let t = 0; t < FL.length; t++) c += FL[t] === f; const r = new Uint32Array(c * 3); c = 0; for (let t = 0; t < FL.length; t++) if (FL[t] === f) { r[c++] = I[t * 3]; r[c++] = I[t * 3 + 1]; r[c++] = I[t * 3 + 2]; } return r; };
+        const c1 = cut(1), c3 = cut(3), near = new Uint32Array(c1.length + c3.length); near.set(c1); near.set(c3, c1.length);
+        const parts = [[0, cut(0)], [2, cut(2)], [1, c1], [3, c3]].filter(q => q[1].length);
+        for (const [part, IX] of parts) {
+          // si tengono solo i vertici usati dal livello più ricco
+          const R = reduce(P, N, U, IX, plain, paint, part & 1 || (m.alphaMode === 'BLEND' && ni < 30000), part === 2 ? errs.map(e => e * 3) : errs, !!(part & 1), part === 0 && near.length ? near : null), map = new Int32Array(nv).fill(-1), ids = [];
+          const lv = R.map((r, i) => { if (i && r === R[i - 1]) return null; const q = new Uint32Array(r.length); for (let i = 0; i < r.length; i++) { let v = map[r[i]]; if (v < 0) { v = map[r[i]] = ids.length; ids.push(r[i]); } q[i] = v; } return q; }); for (let i = 1; i < lv.length; i++) lv[i] ||= lv[i - 1];
+          const pick = (A, k) => { const q = new Float32Array(ids.length * k); for (let i = 0; i < ids.length; i++) for (let d = 0; d < k; d++) q[i * k + d] = A[ids[i] * k + d]; return q; };
+          x.out.prims.push({ mi, plain, inn: part === 1, ex: !!(part & 1), P: pick(P, 3), N: pick(N, 3), U: plain ? null : pick(U, 2), lv });
+        }
+        say('Alleggerisco la geometria: ' + (x.name || 'pezzo'), .72 + .24 * Math.min(1, (seen + x.list.length * .5) / total)); await pause();
       }
       seen += x.list.length; before += x.out.before;
     }
     // il livello più dettagliato che sta nel limite scelto
-    const count = l => [...done.values()].reduce((a, x) => a + x.uses * x.prims.reduce((b, p) => b + p.lv[l].length / 3, 0), 0);
+    const sum = (l, inn) => [...done.values()].reduce((a, x) => a + x.uses * x.prims.reduce((b, p) => b + (p.ex === inn ? p.lv[l].length / 3 : 0), 0), 0), count = l => sum(l, false);
     let lev = 0; while (target && lev < errs.length - 1 && count(lev) > target * 1.04) lev++;
-    const after = count(lev);
-    if (target && after > target * 1.15) warn.add('Il modello non è scendibile fino al limite scelto senza rovinarlo');
+    const ext = count(lev), innr = sum(lev, true), after = ext + innr;
+    if (target && ext > target * 1.15) warn.add(o.maxErr ? 'Per conservare le forme l’esterno è rimasto sopra il limite scelto' : 'Il modello non è scendibile fino al limite scelto senza rovinarlo');
 
     const g = new Glb(), mr = new Map(), tr = new Map();
     const tex = t => { if (!tr.has(t.index)) { const im = j.images[j.textures[t.index].source], v = j.bufferViews[im.bufferView], a = bin + (v.byteOffset || 0); tr.set(t.index, g.image(blob.slice(a, a + v.byteLength, im.mimeType), im.name)); } return { ...t, index: tr.get(t.index) }; };
     const mat = i => { if (!mr.has(i)) { const m = structuredClone(j.materials[i]), p = m.pbrMetallicRoughness; for (const [q, k] of [[p, 'baseColorTexture'], [p, 'metallicRoughnessTexture'], [m, 'normalTexture'], [m, 'emissiveTexture'], [m, 'occlusionTexture']]) if (q[k]) q[k] = tex(q[k]); mr.set(i, g.add('materials', m)); } return mr.get(i); };
+    // stesso materiale nello stesso pezzo: un solo disegno
+    const weld = L => { const by = new Map(); for (const p of L) { if (!by.has(p.mi)) by.set(p.mi, []); by.get(p.mi).push(p); } return [...by.values()].map(q => { if (q.length < 2) return q[0]; const cat = (A, f) => { const r = new A(q.reduce((a, p) => a + f(p).length, 0)); let o = 0; for (const p of q) { r.set(f(p), o); o += f(p).length; } return r; }, X = cat(Uint32Array, p => p.lv[lev]); let o = 0, v = 0; for (const p of q) { const n = p.lv[lev].length; for (let i = 0; i < n; i++) X[o + i] += v; o += n; v += p.P.length / 3; } const lv = []; lv[lev] = X; return { mi: q[0].mi, P: cat(Float32Array, p => p.P), N: cat(Float32Array, p => p.N), U: q[0].U && cat(Float32Array, p => p.U), lv }; }); };
     let calls = 0; const root = { name: o.name || 'modello', children: [] }; g.add('nodes', root); g.j.scenes[0].nodes.push(0);
     for (const x of G) {
-      const used = x.out && x.out.prims.some(p => p.lv[lev].length), nd = { name: x.name };
+      const used = x.out && x.out.prims.some(p => p.lv[lev].length), nd = { name: x.name }, has = inn => used && x.out.prims.some(p => p.inn === inn && p.lv[lev].length);
       if (!used && !G.some(q => q.up === x)) continue;
       if (x !== body) { const up = x.up && x.up !== body ? x.up : body, M = up === body ? x.world : mul(inv(up.world), x.world); if (!M.every((v, i) => Math.abs(v - ID[i]) < 1e-6)) nd.matrix = Array.from(M, (v, i) => i % 4 === 3 ? +(i === 15) : v); }
       if (used) {
-        if (x.out.id === undefined) x.out.id = g.add('meshes', { name: x.out.name, primitives: x.out.prims.filter(p => p.lv[lev].length).map(p => {
+        const make = inn => g.add('meshes', { name: x.out.name + (inn ? '_INTERNI' : ''), primitives: weld(x.out.prims.filter(p => p.inn === inn && p.lv[lev].length)).map(p => {
           const map = new Int32Array(p.P.length / 3).fill(-1), ids = [], q = p.lv[lev], X = new Uint32Array(q.length);
           for (let i = 0; i < q.length; i++) { let v = map[q[i]]; if (v < 0) { v = map[q[i]] = ids.length; ids.push(q[i]); } X[i] = v; }
           const n = ids.length, P = new Float32Array(n * 3), N = new Float32Array(n * 3), U = new Float32Array(n * 2), lo = [1 / 0, 1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0, -1 / 0];
@@ -1002,13 +1141,18 @@ function kn5Core(io) {
           const at = { POSITION: g.acc(P, 5126, 'VEC3', n, 34962, { min: lo, max: hi }), NORMAL: g.acc(N, 5126, 'VEC3', n, 34962) }; if (p.U) at.TEXCOORD_0 = g.acc(U, 5126, 'VEC2', n, 34962);
           const r = { attributes: at, indices: n > 65534 ? g.acc(X, 5125, 'SCALAR', X.length, 34963) : g.acc(new Uint16Array(X), 5123, 'SCALAR', X.length, 34963) }; if (p.mi >= 0) r.material = mat(p.mi); return r;
         }) });
-        nd.mesh = x.out.id; calls += g.j.meshes[x.out.id].primitives.length;
+        if (has(false)) { x.out.id ??= make(false); nd.mesh = x.out.id; calls += g.j.meshes[x.out.id].primitives.length; }
+        if (has(true)) { const id = make(true); calls += g.j.meshes[id].primitives.length; nd.children = [g.add('nodes', { name: x === body ? 'INTERNI' : x.name + '_INTERNI', mesh: id })]; }
       }
       x.node = g.add('nodes', nd); const up = x.up && x.up !== body && x.up.node !== undefined ? g.j.nodes[x.up.node] : root; (up.children ||= []).push(x.node);
     }
+    if (cab && cab.inside >= 500) { // punto di vista del guidatore, con -Z verso il muso come le telecamere dei motori di gioco
+      const a = cab.long === 2 ? (cab.f > 0 ? Math.PI : 0) : -cab.f * Math.PI / 2;
+      root.children.push(g.add('nodes', { name: 'VISTA_GUIDA', translation: cab.eye.map(v => +v.toFixed(4)), rotation: [0, +Math.sin(a / 2).toFixed(6), 0, +Math.cos(a / 2).toFixed(6)] })); stats.eye = true;
+    }
     const ex = (j.extensionsUsed || []).filter(e => JSON.stringify(g.j.materials).includes(e)); if (ex.length) g.j.extensionsUsed = ex;
     if (j.asset?.copyright) g.j.asset.copyright = j.asset.copyright; if (j.asset?.extras) g.j.asset.extras = j.asset.extras;
-    Object.assign(stats, { before, tris: after, calls, textures: (g.j.images || []).length, meshes: g.j.meshes.length });
+    Object.assign(stats, { before, ext, inside: innr, err: target ? errs[lev] : 0, tris: after, calls, textures: (g.j.images || []).length, meshes: g.j.meshes.length });
     return g;
   }
 
@@ -5899,8 +6043,8 @@ void main() {
   const ask = (job, data) => new Promise((ok, no) => { const id = ++seq; beat = Date.now(); wait.set(id, [ok, no]); send({ job, id, ...data }); });
 
   const error = t => { $('err').textContent = t || ''; show('errbox', !!t); show('pwbox', false); if (t) $('errbox').scrollIntoView({ block: 'nearest' }); };
-  const opts = ['limit', 'tris', 'color', 'clean', 'bake', 'flipG'];
-  try { const s = JSON.parse(localStorage.mod2glb || '{}'); for (const i of opts) if (i in s) ['limit', 'tris', 'color'].includes(i) ? $(i).value = s[i] : $(i).checked = s[i]; } catch {}
+  const opts = ['limit', 'tris', 'color', 'inside', 'clean', 'bake', 'flipG'];
+  try { const s = JSON.parse(localStorage.mod2glb || '{}'); for (const i of opts) if (i in s && (s.v === 2 || i !== 'tris')) ['limit', 'tris', 'color'].includes(i) ? $(i).value = s[i] : $(i).checked = s[i]; } catch {}
   try { // la pagina è stata chiusa dal telefono durante una conversione
     const was = +localStorage.mod2glbRun;
     if (was) { localStorage.removeItem('mod2glbRun'); const v = Math.max(512, Math.min(4096, was) / 2); $('limit').value = v; error(`L’ultima conversione si è interrotta, di solito per memoria insufficiente. Ho impostato le texture a ${v} px: scegli di nuovo il file.`); }
@@ -5908,7 +6052,7 @@ void main() {
   let info = null, result = null, stopView = null, turn = 0;
   const inClaude = typeof window.claude?.use === 'function', dl = inClaude ? window.claude.use('downloads').catch(() => null) : null;
 
-  const reset = () => { result = null; stopView?.(); stopView = null; show('out', false); show('view', false); show('show', true); $('note').textContent = ''; };
+  const reset = () => { result = null; stopView?.(); stopView = null; show('out', false); show('view', false); show('seat', false); show('show', true); $('note').textContent = ''; };
   let picked = [], pass = '';
   $('file').onchange = e => { if (e.target.files.length) { picked = [...e.target.files]; $('pw').value = ''; load(''); } };
   $('pwbox').onsubmit = e => { e.preventDefault(); if ($('pw').value) load($('pw').value); };
@@ -5952,8 +6096,8 @@ void main() {
   $('run').onclick = async () => {
     const models = [...$('models').querySelectorAll('input:checked')].map(c => info.models[c.dataset.i].name);
     if (!models.length) return error('Scegli almeno un modello da convertire.');
-    const o = { models, skin: $('skin').value, limit: +$('limit').value, clean: $('clean').checked, bake: $('bake').checked, flipG: $('flipG').checked, tris: +$('tris').value, color: [1, 3, 5].map(i => parseInt($('color').value.slice(i, i + 2), 16) / 255) };
-    try { localStorage.mod2glb = JSON.stringify({ limit: $('limit').value, tris: $('tris').value, color: $('color').value, clean: o.clean, bake: o.bake, flipG: o.flipG }); } catch {}
+    const o = { models, skin: $('skin').value, limit: +$('limit').value, clean: $('clean').checked, bake: $('bake').checked, flipG: $('flipG').checked, tris: +$('tris').value, maxErr: $('tris').value === '150000' ? .0026 : 0, inside: $('inside').checked, color: [1, 3, 5].map(i => parseInt($('color').value.slice(i, i + 2), 16) / 255) };
+    try { localStorage.mod2glb = JSON.stringify({ v: 2, inside: o.inside, limit: $('limit').value, tris: $('tris').value, color: $('color').value, clean: o.clean, bake: o.bake, flipG: o.flipG }); } catch {}
     reset(); error(); $('run').disabled = $('file').disabled = true; $('bar').style.width = 0; show('work', true);
     $('work').scrollIntoView({ block: 'center', behavior: 'smooth' });
     let lock; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
@@ -5974,7 +6118,7 @@ void main() {
       const name = (base.replace(/[^\p{L}\p{N}._ -]+/gu, '_') || 'modello');
       result = { ...r, name };
       $('oname').textContent = name + '.glb';
-      $('osum').textContent = `${mb(r.blob.size)}, ${num(Math.round(r.stats.tris))} triangoli` + (r.stats.tris < r.stats.before * .99 ? ` (erano ${num(Math.round(r.stats.before))})` : '') + `, ${num(r.stats.textures)} texture, ${num(r.stats.calls)} gruppi da disegnare.`;
+      $('osum').textContent = `${mb(r.blob.size)}, ${num(Math.round(r.stats.tris))} triangoli` + (r.stats.tris < r.stats.before * .99 ? ` (erano ${num(Math.round(r.stats.before))})` : '') + (r.stats.inside ? `: ${num(Math.round(r.stats.ext))} fuori e ${num(Math.round(r.stats.inside))} dentro, identici all’originale` : '') + (r.stats.err ? `. Tolleranza sulle forme ${(r.stats.err * 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} mm` : '') + `. ${num(r.stats.textures)} texture, ${num(r.stats.calls)} gruppi da disegnare.`;
       $('save').textContent = inClaude ? 'Scarica (GLB dentro uno ZIP)' : 'Scarica il GLB';
       $('wsum').textContent = r.warnings.length === 1 ? '1 avviso' : r.warnings.length + ' avvisi';
       $('warns').replaceChildren(...r.warnings.map(w => { const l = document.createElement('li'); l.textContent = w; return l; }));
@@ -6027,6 +6171,13 @@ void main() {
       const b = new T.Box3().setFromObject(model), c = b.getCenter(new T.Vector3()), s = b.getSize(new T.Vector3()).length() || 1;
       const cam = new T.PerspectiveCamera(35, 1, s / 500, s * 20); cam.position.copy(c).add(new T.Vector3(.75, .4, .95).multiplyScalar(s * .85));
       const ctl = new OrbitControls(cam, R.domElement); ctl.target.copy(c); ctl.update();
+      const seat = model.getObjectByName('VISTA_GUIDA'), outPos = cam.position.clone(); let sit = false;
+      show('seat', !!seat); $('seat').textContent = 'Siediti al posto di guida';
+      $('seat').onclick = () => {
+        sit = !sit; $('seat').textContent = sit ? 'Torna fuori' : 'Siediti al posto di guida'; cam.fov = sit ? 70 : 35; cam.near = sit ? .02 : s / 500; ctl.enableZoom = ctl.enablePan = !sit; ctl.rotateSpeed = sit ? -.45 : 1;
+        if (sit) { seat.updateWorldMatrix(true, false); const p = new T.Vector3().setFromMatrixPosition(seat.matrixWorld), d = new T.Vector3(0, -.12, -1).transformDirection(seat.matrixWorld); cam.position.copy(p); ctl.target.copy(p).addScaledVector(d, .01); } else { cam.position.copy(outPos); ctl.target.copy(c); }
+        cam.updateProjectionMatrix(); ctl.update(); draw();
+      };
       const draw = () => R.render(S, cam), ro = new ResizeObserver(() => { const w = box.clientWidth, h = box.clientHeight; if (!w) return; R.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); draw(); });
       ctl.addEventListener('change', draw); ro.observe(box);
       stopView = () => { ro.disconnect(); ctl.dispose(); model.traverse(o => { o.geometry?.dispose(); for (const m of [o.material].flat()) if (m) { for (const k in m) m[k]?.isTexture && m[k].dispose(); m.dispose(); } }); R.dispose(); R.forceContextLoss(); box.replaceChildren(); };
